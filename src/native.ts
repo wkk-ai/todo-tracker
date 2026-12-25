@@ -2,14 +2,47 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   isPermissionGranted,
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
+import type { WidgetCommand, WidgetSnapshot, WidgetStatus } from "./widget";
 
-export type CalEvent = { id: string; date: string; time: string; title: string; url: string };
+export function isMainWindow(): boolean {
+  try { return getCurrentWindow().label === "main"; } catch { return false; }
+}
+
+export async function widgetStatus(): Promise<WidgetStatus> {
+  try { return await invoke<WidgetStatus>("widget_status"); } catch {
+    return { state: "not_available", reason: "The Mac widget is unavailable in this build.", pending_command_count: 0, generated_at: null };
+  }
+}
+
+export async function publishWidgetSnapshot(snapshot: WidgetSnapshot): Promise<void> {
+  await invoke("publish_widget_snapshot", { snapshot });
+  await invoke("reload_widget_timeline");
+}
+
+export async function readWidgetCommands(): Promise<WidgetCommand[]> {
+  return invoke<WidgetCommand[]>("read_widget_commands");
+}
+
+export async function acknowledgeWidgetCommand(commandId: string): Promise<void> {
+  await invoke("acknowledge_widget_command", { commandId });
+  await invoke("reload_widget_timeline");
+}
+
+export async function takeWidgetLinks(): Promise<string[]> {
+  return invoke<string[]>("take_widget_links");
+}
+
+export async function onWidgetNavigation(run: () => void): Promise<UnlistenFn> {
+  return listen("widget-navigation", run);
+}
+
+export type CalEvent = { id: string; date: string; time: string; title: string; url: string; start?: string; end?: string; allDay?: boolean };
 
 export async function setTrayMenu(lines: { id: string; label: string }[]): Promise<void> {
   try {
@@ -67,10 +100,7 @@ export async function backupNow(name: string): Promise<string> {
 }
 
 export async function saveTextFile(defaultName: string, contents: string): Promise<boolean> {
-  const path = await save({ defaultPath: defaultName });
-  if (!path) return false;
-  await invoke("write_text_file", { path, contents });
-  return true;
+  return invoke<boolean>("save_text_file", { defaultName, contents });
 }
 
 export async function pickAndStoreFile(): Promise<{ name: string; path: string } | null> {
@@ -89,6 +119,14 @@ export async function notifyDue(body: string): Promise<void> {
     sendNotification({ title: "To-Do Tracker", body });
   } catch {
     // A reminder is optional. The task stays on the list either way.
+  }
+}
+
+export async function onQuickCapture(run: () => void): Promise<UnlistenFn> {
+  try {
+    return await listen("quick-capture", () => run());
+  } catch {
+    return () => undefined;
   }
 }
 
